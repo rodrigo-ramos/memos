@@ -43,6 +43,34 @@ export function getSingleLinkHref(node?: Element): string | undefined {
   return onlyLinkChild.type === "text" && onlyLinkChild.value === href ? href : undefined;
 }
 
+export function getBareLinkHrefs(node?: Element): string[] {
+  if (!node || node.tagName !== "p") {
+    return [];
+  }
+
+  const hrefs: string[] = [];
+  for (const child of node.children) {
+    if (child.type !== "element" || child.tagName !== "a") {
+      continue;
+    }
+    const href = child.properties?.href;
+    if (typeof href !== "string") {
+      continue;
+    }
+    const meaningfulLinkChildren = child.children.filter((c) => {
+      return !(c.type === "text" && c.value.trim() === "");
+    });
+    if (meaningfulLinkChildren.length !== 1) {
+      continue;
+    }
+    const onlyLinkChild = meaningfulLinkChildren[0];
+    if (onlyLinkChild.type === "text" && onlyLinkChild.value === href && !hrefs.includes(href)) {
+      hrefs.push(href);
+    }
+  }
+  return hrefs;
+}
+
 export const Paragraph = ({ children, className, node, ...props }: ParagraphProps) => {
   const { blockDepth } = useMarkdownRenderContext();
   const href = blockDepth === 0 ? getSingleLinkHref(node) : undefined;
@@ -54,6 +82,18 @@ export const Paragraph = ({ children, className, node, ...props }: ParagraphProp
 
   if (href) {
     return <LinkMetadataCard url={href} fallback={paragraph} />;
+  }
+
+  const bareHrefs = blockDepth === 0 ? getBareLinkHrefs(node) : [];
+  if (bareHrefs.length > 0) {
+    return (
+      <>
+        {paragraph}
+        {bareHrefs.map((bareHref) => (
+          <LinkMetadataCard key={bareHref} url={bareHref} fallback={null} />
+        ))}
+      </>
+    );
   }
 
   return paragraph;

@@ -2,6 +2,7 @@ package httpgetter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -138,7 +139,12 @@ func GetHTMLMeta(urlStr string) (*HTMLMeta, error) {
 		return nil, err
 	}
 
-	response, err := httpClient.Get(urlStr)
+	request, err := http.NewRequest(http.MethodGet, urlStr, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", metaFetchUserAgent)
+	response, err := httpClient.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -223,5 +229,38 @@ func enrichSiteMeta(url *url.URL, meta *HTMLMeta) {
 				meta.Image = fmt.Sprintf("https://img.youtube.com/vi/%s/mqdefault.jpg", vid)
 			}
 		}
+		// YouTube does not expose OpenGraph tags to non-browser clients;
+		// its oEmbed endpoint returns the title reliably.
+		if meta.Title == "" {
+			if title, author, err := fetchYouTubeOEmbed(url.String()); err == nil {
+				meta.Title = title
+				if meta.Description == "" {
+					meta.Description = author
+				}
+			}
+		}
 	}
+}
+
+const metaFetchUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
+func fetchYouTubeOEmbed(videoURL string) (title string, author string, err error) {
+	oembedURL := "https://www.youtube.com/oembed?format=json&url=" + url.QueryEscape(videoURL)
+	response, err := httpClient.Get(oembedURL)
+	if err != nil {
+		return "", "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", "", errors.Errorf("oembed request failed with status %d", response.StatusCode)
+	}
+
+	var payload struct {
+		Title      string `json:"title"`
+		AuthorName string `json:"author_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&payload); err != nil {
+		return "", "", err
+	}
+	return payload.Title, payload.AuthorName, nil
 }

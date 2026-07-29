@@ -65,7 +65,8 @@ export const SANITIZE_SCHEMA = {
       "loading",
     ],
   },
-  tagNames: [...(defaultSchema.tagNames || []), "iframe"],
+  // "u" backs the ⌘U editor shortcut; it carries no attributes, so it is safe to allow.
+  tagNames: [...(defaultSchema.tagNames || []), "iframe", "u"],
   protocols: {
     ...defaultSchema.protocols,
     src: ["https"],

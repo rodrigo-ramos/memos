@@ -1,11 +1,11 @@
-import { type ClipboardEvent, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { type ClipboardEvent, forwardRef, type KeyboardEvent, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import getCaretCoordinates from "textarea-caret";
 import { cn } from "@/lib/utils";
 import { EDITOR_HEIGHT } from "../constants";
 import type { EditorProps } from "../types";
 import { editorCommands } from "./commands";
 import SlashCommands from "./SlashCommands";
-import { getMarkdownLinkForPastedUrl } from "./shortcuts";
+import { getMarkdownLinkForPastedUrl, handleMarkdownShortcuts } from "./shortcuts";
 import TagSuggestions from "./TagSuggestions";
 import { useListCompletion } from "./useListCompletion";
 
@@ -182,6 +182,13 @@ const Editor = forwardRef(function Editor(props: EditorProps, ref: React.Forward
     isInIME,
   });
 
+  const handleEditorKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      handleMarkdownShortcuts(event, editorActions);
+    },
+    [editorActions],
+  );
+
   const handleEditorPaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const editor = editorRef.current;
@@ -223,6 +230,7 @@ const Editor = forwardRef(function Editor(props: EditorProps, ref: React.Forward
         placeholder={placeholder}
         ref={editorRef}
         onPaste={handleEditorPaste}
+        onKeyDown={handleEditorKeyDown}
         onInput={handleEditorInput}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}

@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, KeyBinding } from "@codemirror/view";
 import {
   type ActiveFormatState,
   type EditorCommandContext,
@@ -316,6 +316,98 @@ function unwrapLink(view: EditorView): boolean {
   return false;
 }
 
+/**
+ * Add a link, or unwrap the one the head sits in (the `link` toggle). An empty
+ * selection makes the URL double as the label.
+ */
+function toggleLink(view: EditorView, url = "") {
+  if (unwrapLink(view)) return;
+  const { from, to } = view.state.selection.main;
+  const label = view.state.sliceDoc(from, to) || url;
+  const insert = `[${label}](${url})`;
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+}
+
+/**
+ * Toggle an `<u>` wrapper. Underline has no markdown syntax, so this is the one
+ * inline style that is not a catalog verb (no toolbar button, no active state):
+ * the tag is raw inline HTML, with no wrapper node in the syntax tree to probe,
+ * so the toggle matches the delimiters as text — inside the selection
+ * (`[<u>text</u>]`) or around it (`<u>[text]</u>`), the cursor between a fresh
+ * empty pair included. Rendering it needs `u` in MemoContent's sanitize schema.
+ */
+function toggleUnderline(view: EditorView) {
+  const { state } = view;
+  const { from, to } = state.selection.main;
+  const selected = state.sliceDoc(from, to);
+  const isWrapped = selected.startsWith(UNDERLINE_OPEN) && selected.endsWith(UNDERLINE_CLOSE) && selected.length >= UNDERLINE_PAIR_LENGTH;
+  const start = isWrapped ? from + UNDERLINE_OPEN.length : from;
+  const end = isWrapped ? to - UNDERLINE_CLOSE.length : to;
+
+  const hasOpen = start >= UNDERLINE_OPEN.length && state.sliceDoc(start - UNDERLINE_OPEN.length, start) === UNDERLINE_OPEN;
+  const hasClose = state.sliceDoc(end, end + UNDERLINE_CLOSE.length) === UNDERLINE_CLOSE;
+  if (hasOpen && hasClose) {
+    view.dispatch({
+      changes: [
+        { from: end, to: end + UNDERLINE_CLOSE.length, insert: "" },
+        { from: start - UNDERLINE_OPEN.length, to: start, insert: "" },
+      ],
+      selection: { anchor: start - UNDERLINE_OPEN.length, head: end - UNDERLINE_OPEN.length },
+    });
+    return;
+  }
+
+  const text = state.sliceDoc(start, end);
+  view.dispatch({
+    changes: { from: start, to: end, insert: `${UNDERLINE_OPEN}${text}${UNDERLINE_CLOSE}` },
+    selection: { anchor: start + UNDERLINE_OPEN.length, head: start + UNDERLINE_OPEN.length + text.length },
+  });
+}
+
+const UNDERLINE_OPEN = "<u>";
+const UNDERLINE_CLOSE = "</u>";
+const UNDERLINE_PAIR_LENGTH = UNDERLINE_OPEN.length + UNDERLINE_CLOSE.length;
+
+const MARK_KEYS: Record<MarkCommand, string> = {
+  bold: "Mod-b",
+  italic: "Mod-i",
+  code: "Mod-e",
+  strikethrough: "Mod-Shift-x",
+};
+
+/**
+ * Formatting shortcuts, following the platform's text-editing conventions
+ * (⌘B/⌘I/⌘U/⌘E/⇧⌘X/⌘K on macOS, Ctrl+… elsewhere via `Mod-`). They call the
+ * same toggles the formatting toolbar runs, so button and shortcut cannot
+ * drift; ⌘K inserts the same empty-target `[label]()` the toolbar's link button
+ * does. Bound before defaultKeymap so these win over its own Mod- bindings,
+ * while macOS's emacs-style Ctrl-b/Ctrl-e cursor moves stay untouched.
+ */
+export const formattingKeys: KeyBinding[] = [
+  // Record (not Partial) so adding a row to MARKS without a shortcut is a type error.
+  ...MARK_COMMANDS.map((command) => ({
+    key: MARK_KEYS[command],
+    run: (view: EditorView) => {
+      toggleMark(view, command);
+      return true;
+    },
+  })),
+  {
+    key: "Mod-u",
+    run: (view) => {
+      toggleUnderline(view);
+      return true;
+    },
+  },
+  {
+    key: "Mod-k",
+    run: (view) => {
+      toggleLink(view);
+      return true;
+    },
+  },
+];
+
 export function createFormattingController(view: EditorView, listeners: Set<() => void>): FormattingController {
   return {
     run(command: EditorCommandId, ctx?: EditorCommandContext) {
@@ -328,16 +420,7 @@ export function createFormattingController(view: EditorView, listeners: Set<() =
       if (command === "heading2") return setHeading(view, 2);
       if (command === "heading3") return setHeading(view, 3);
       if (command === "paragraph") return setHeading(view, 0);
-      if (command === "link") {
-        // Toggle: inside an existing link, unwrap it to its label.
-        if (unwrapLink(view)) return;
-        const { from, to } = view.state.selection.main;
-        const url = ctx?.url ?? "";
-        // Empty selection: the URL doubles as the label.
-        const label = view.state.sliceDoc(from, to) || url;
-        const insert = `[${label}](${url})`;
-        view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
-      }
+      if (command === "link") return toggleLink(view, ctx?.url ?? "");
     },
     getActiveFormats(): ActiveFormatState {
       const pos = view.state.selection.main.head;

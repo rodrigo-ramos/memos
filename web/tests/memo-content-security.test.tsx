@@ -45,6 +45,14 @@ describe("memo content sanitization", () => {
     expect(html).not.toMatch(/position:fixed/);
   });
 
+  it("keeps the underline tag written by the editor shortcut, without its attributes", () => {
+    const html = renderMemoContent('<u onclick="alert(1)" style="color:red">underlined</u>');
+
+    expect(html).toMatch(/<u>underlined<\/u>/);
+    expect(html).not.toMatch(/onclick/);
+    expect(html).not.toMatch(/style=/);
+  });
+
   it("still renders KaTeX output after sanitizing math marker classes", () => {
     const html = renderMemoContent("$L$");
 

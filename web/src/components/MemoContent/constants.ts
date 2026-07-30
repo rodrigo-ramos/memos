@@ -57,7 +57,9 @@ export const SANITIZE_SCHEMA = {
       "loading",
     ],
   },
-  tagNames: [...(defaultSchema.tagNames || []), "iframe"],
+  // "u" backs the editor's ⌘U shortcut (underline has no markdown syntax, so it
+  // writes the raw tag); it carries no attributes, so allowing it is safe.
+  tagNames: [...(defaultSchema.tagNames || []), "iframe", "u"],
   protocols: {
     ...defaultSchema.protocols,
     src: ["https"],

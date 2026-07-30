@@ -123,3 +123,59 @@ describe("editor key bindings", () => {
     expect((html.match(/<ol/g) ?? []).length).toBe(3);
   });
 });
+
+// The formatting shortcuts are bound with CodeMirror's platform-dependent `Mod-`
+// (Cmd on macOS, Ctrl elsewhere), and jsdom reports a non-mac platform, so these
+// press Ctrl — in the browser on macOS the same bindings answer to Cmd.
+describe("editor formatting shortcuts", () => {
+  function selectAndPress(doc: string, from: number, to: number, key: string, opts: KeyboardEventInit = {}) {
+    const view = makeView(doc);
+    view.dispatch({ selection: { anchor: from, head: to } });
+    // keyCode is how CodeMirror recovers the unshifted key of a Shift binding;
+    // browsers populate it, synthetic jsdom events don't.
+    press(view, key, { ctrlKey: true, keyCode: key.toUpperCase().charCodeAt(0), ...opts });
+    const result = view.state.doc.toString();
+    view.destroy();
+    return result;
+  }
+
+  it("wraps the selection in each inline mark", () => {
+    expect(selectAndPress("hello world", 0, 5, "b")).toBe("**hello** world");
+    expect(selectAndPress("hello world", 0, 5, "i")).toBe("*hello* world");
+    expect(selectAndPress("hello world", 0, 5, "e")).toBe("`hello` world");
+    expect(selectAndPress("hello world", 0, 5, "X", { shiftKey: true })).toBe("~~hello~~ world");
+  });
+
+  it("toggles the mark off when the cursor already sits in it", () => {
+    expect(selectAndPress("**hello** world", 4, 4, "b")).toBe("hello world");
+    expect(selectAndPress("~~hello~~ world", 4, 4, "X", { shiftKey: true })).toBe("hello world");
+  });
+
+  it("keeps the bold markers when adding italic on top", () => {
+    // The mark toggles reuse the toolbar's tree-based logic, so nesting behaves
+    // the same from the keyboard.
+    expect(selectAndPress("**hello** world", 2, 7, "i")).toBe("***hello*** world");
+  });
+
+  it("wraps the selection in a link", () => {
+    expect(selectAndPress("hello world", 0, 5, "k")).toBe("[hello]() world");
+  });
+
+  it("unwraps a link back to its label", () => {
+    expect(selectAndPress("[hello](https://example.com) world", 3, 3, "k")).toBe("hello world");
+  });
+
+  it("toggles an underline tag", () => {
+    expect(selectAndPress("hello world", 0, 5, "u")).toBe("<u>hello</u> world");
+    expect(selectAndPress("<u>hello</u> world", 3, 8, "u")).toBe("hello world");
+    expect(selectAndPress("<u>hello</u> world", 0, 12, "u")).toBe("hello world");
+    // Cursor between a freshly inserted empty pair.
+    expect(selectAndPress("<u></u>", 3, 3, "u")).toBe("");
+  });
+
+  it("leaves plain typing and macOS cursor bindings alone", () => {
+    expect(selectAndPress("hello world", 0, 5, "b", { ctrlKey: false })).toBe("hello world");
+    // Ctrl-x is cut, not strikethrough: only Shift adds the mark.
+    expect(selectAndPress("hello world", 0, 5, "x")).toBe("hello world");
+  });
+});

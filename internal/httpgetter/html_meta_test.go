@@ -187,3 +187,66 @@ func TestSecureDialContextDialsResolvedIP(t *testing.T) {
 	require.NotNil(t, conn)
 	require.Equal(t, "93.184.216.34:80", dialedAddress)
 }
+
+func TestGetHTMLMetaSendsBrowserUserAgent(t *testing.T) {
+	originalHTTPClient := httpClient
+	t.Cleanup(func() {
+		httpClient = originalHTTPClient
+	})
+
+	httpClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			// Sites that gate OpenGraph tags on the client looking like a browser
+			// (YouTube among them) need this header to return usable metadata.
+			require.Equal(t, metaFetchUserAgent, req.Header.Get("User-Agent"))
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><head><title>Sample Page</title></head><body>Hello</body></html>`)),
+				Request:    req,
+			}, nil
+		}),
+	}
+
+	metadata, err := GetHTMLMeta("http://93.184.216.34/article")
+	require.NoError(t, err)
+	require.Equal(t, "Sample Page", metadata.Title)
+}
+
+func TestGetHTMLMetaYouTubeFallsBackToOEmbedTitle(t *testing.T) {
+	originalHTTPClient := httpClient
+	t.Cleanup(func() {
+		httpClient = originalHTTPClient
+	})
+
+	videoURL := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	httpClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/oembed" {
+				require.Equal(t, videoURL, req.URL.Query().Get("url"))
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"title":"Never Gonna Give You Up","author_name":"Rick Astley"}`)),
+					Request:    req,
+				}, nil
+			}
+			// The watch page as served to non-browser clients: no OpenGraph tags,
+			// no <title>.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><head></head><body>consent wall</body></html>`)),
+				Request:    req,
+			}, nil
+		}),
+	}
+
+	metadata, err := GetHTMLMeta(videoURL)
+	require.NoError(t, err)
+	require.Equal(t, HTMLMeta{
+		Title:       "Never Gonna Give You Up",
+		Description: "Rick Astley",
+		Image:       "https://img.youtube.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+	}, *metadata)
+}
